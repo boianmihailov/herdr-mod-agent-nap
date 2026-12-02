@@ -11,7 +11,7 @@ import { DAYS, SETTINGS, ASK, LEASE, readDays, sleepers, round, wake, ago, size 
 const MOD = "agent-nap";
 const MOON = `mods/${MOD}/moon.svg`;
 const SUN = `mods/${MOD}/sun.svg`;
-const EVERY = 10 * 60000;
+const EVERY = 60 * 60000; // an hour
 const ROW = 31;
 const LIST = 10;
 
@@ -48,7 +48,7 @@ class Bar {
   lead(now) {
     const lease = shared(LEASE);
     if (lease && lease.id !== this.me && lease.until > now) return false;
-    setShared(LEASE, { id: this.me, until: now + 2 * EVERY });
+    setShared(LEASE, { id: this.me, until: now + EVERY + 5 * 60000 });
     return true;
   }
 

@@ -8,7 +8,7 @@ They wake with one Enter, in the same pane, with the whole conversation.
 
 ## What asleep means
 
-Every 10 minutes it looks for Claude Code agents finished (idle or done) for longer than
+Every hour it looks for Claude Code agents finished (idle or done) for longer than
 your setting, 7 days by default. For each one it:
 
 1. reads the agent's session id from `~/.claude/sessions/<pid>.json`;
