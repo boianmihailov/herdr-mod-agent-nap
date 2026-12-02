@@ -32,10 +32,25 @@ It leaves alone an agent that:
 
 `hc send` waits rather than type over a draft you left in Claude's input.
 
-With [spaces-powerusers](https://github.com/boianmihailov/herdr-mod-spaces-powerusers),
-the Spaces sidebar puts a 💤 on spaces with an agent asleep. The status bar shows how many are asleep and the memory they had. Its menu wakes one or
+The status bar shows how many are asleep and the memory they had. Its menu wakes one or
 all, puts agents to sleep now (those past your setting, or every finished one), and sets
-the days: 3, 7, 14, 30 or never.
+the days: 3, 7, 14, 30 or never. A sleeper you wake (Enter in its tab, or from a list)
+counts as an agent again as soon as Claude Code reports back.
+
+With [spaces-powerusers](https://github.com/boianmihailov/herdr-mod-spaces-powerusers),
+the Spaces sidebar puts a 💤 on spaces with an agent asleep.
+
+## In the Agents list
+
+A sleeper is a shell again, so Herdr's Agents list drops it. `mods/agents-nap` is that list
+(Herdr 0.1.18's `agents`) with the sleepers back in: grouped by space, under their space
+after its agents; by priority, in an **Asleep** section at the end. Each shows Claude
+Code's faded icon, its tab name or its last title, how long it has been asleep and a moon.
+A click shows it (Enter there wakes it); the sun on hover wakes it. They stay out of
+`agent.next` and alt+number, and out of the narrow rail.
+
+It's a copy: it doesn't get Herdr's updates to the Agents list. After an upgrade, compare
+with the shipped `agents` (the commit "herdr 0.1.18's agents mod as shipped" is the base).
 
 **Claude Code deletes transcripts after 30 days** unless `cleanupPeriodDays` in
 `~/.claude/settings.json` says otherwise. An agent asleep longer than that can't come back,
@@ -65,6 +80,11 @@ turn the status bar block into a row with it on the right:
 It only works while shown: without the block, nothing sleeps. It runs `hc`, `ps` and
 `find` (looking for the transcript under `~/.claude/projects`).
 
+For sleepers in the Agents list, copy `mods/agents-nap` too and put it in the sidebar's
+`agents` block of your layout: `"content": { "mod": "agents-nap" }`. To keep the list's
+"idle for" times, copy `data/agents/store.json` to `data/agents-nap/store.json` (in
+`~/.config/herdr-app`) before you switch. It runs `hc` to wake a sleeper.
+
 ## Working on it
 
 ```sh
@@ -75,6 +95,7 @@ bun run reload    # after an edit: Herdr doesn't see changes behind a link on it
 
 `nap.js` holds the rules and the steps, given `hc` and the rest as arguments, so the
 tests run them against a fake core. `main.js` is the status bar item and its menu.
+In `agents-nap`, `asleep.js` finds the sleepers and places them; `main.js` draws them.
 
 ## License
 

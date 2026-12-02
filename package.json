@@ -4,7 +4,7 @@
   "license": "Apache-2.0",
   "scripts": {
     "test": "bun test",
-    "check": "herdr-app check ~/.config/herdr-app/mods/agent-nap",
-    "reload": "touch -h ~/.config/herdr-app/mods/agent-nap"
+    "check": "herdr-app check ~/.config/herdr-app/mods/agent-nap && herdr-app check ~/.config/herdr-app/mods/agents-nap",
+    "reload": "touch -h ~/.config/herdr-app/mods/agent-nap ~/.config/herdr-app/mods/agents-nap"
   }
 }
