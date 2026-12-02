@@ -30,7 +30,8 @@ It leaves alone an agent that:
 
 `hc send` waits rather than type over a draft you left in Claude's input.
 
-The status bar shows how many are asleep and the memory they had. Its menu wakes one or
+With [spaces-powerusers](https://github.com/boianmihailov/herdr-mod-spaces-powerusers),
+the Spaces sidebar puts a 💤 on spaces with an agent asleep. The status bar shows how many are asleep and the memory they had. Its menu wakes one or
 all, puts agents to sleep now (those past your setting, or every finished one), and sets
 the days: 3, 7, 14, 30 or never.
 
