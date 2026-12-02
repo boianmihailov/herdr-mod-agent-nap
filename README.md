@@ -49,6 +49,8 @@ Code's faded icon, its tab name or its last title, how long it has been asleep a
 A click shows it (Enter there wakes it); the sun on hover wakes it. They stay out of
 `agent.next` and alt+number, and out of the narrow rail.
 
+![Sleeping agents in the Agents list: an Asleep section by priority, and under their space when grouped](agents-list.png)
+
 It's a copy: it doesn't get Herdr's updates to the Agents list. After an upgrade, compare
 with the shipped `agents` (the commit "herdr 0.1.18's agents mod as shipped" is the base).
 
