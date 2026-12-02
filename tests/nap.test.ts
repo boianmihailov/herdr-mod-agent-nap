@@ -1,5 +1,5 @@
 import { test, expect } from "bun:test";
-import { DAY, L, readDays, readSession, candidates, sleepy, readEnd, readPs, tree, backgroundCommand, resumeLine, keysFor, cleanTitle, sleepers, nap, wake, round, ago, size } from "../mods/agent-nap/nap.js";
+import { DAY, L, readDays, readSession, candidates, sleepy, readEnd, readPs, tree, backgroundCommand, resumeLine, keysFor, cleanTitle, sleepers, woken, nap, wake, round, ago, size } from "../mods/agent-nap/nap.js";
 
 const NOW = 1_800_000_000_000;
 const SID = "0b1c2d3e-4f50-4617-8293-a4b5c6d7e8f9";
@@ -254,6 +254,19 @@ test("a round forgets woken sleepers and puts to sleep only what's due", async (
   expect(await round(c.io, { agents, terminals, days: 7 })).toEqual([{ address: "t1", mb: 439 }]);
   // 0: every finished one (ps above only knows t1's processes, so these weigh nothing).
   expect(await round(c.io, { agents: agents.filter((a) => a.address !== "t1"), terminals: [...c.terms.values()], days: 0 })).toEqual([{ address: "t2", mb: 0 }, { address: "t3", mb: 0 }]);
+});
+
+test("a woken agent isn't asleep, and is forgotten once past its first minutes", () => {
+  const label = (at: number) => ({ [L.session]: SID, [L.at]: String(at) });
+  const terminals = [
+    { address: "t1", state: "live", labels: label(NOW - DAY) },
+    { address: "t2", state: "live", labels: label(NOW - DAY) },
+    { address: "t3", state: "live", labels: label(NOW - 30000) },
+  ];
+  const agents = [{ address: "t2" }, { address: "t3" }];
+  expect(sleepers(terminals, agents).map((s) => s.address)).toEqual(["t1"]);
+  // t3 was labelled 30 s ago: it's being put to sleep, Claude Code hasn't exited yet.
+  expect(woken(terminals, agents, NOW)).toEqual(["t2"]);
 });
 
 test("ages and sizes read short", () => {

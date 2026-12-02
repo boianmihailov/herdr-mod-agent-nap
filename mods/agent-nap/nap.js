@@ -131,9 +131,12 @@ export function cleanTitle(title) {
   return t.length > 80 ? `${t.slice(0, 79)}…` : t;
 }
 
-export function sleepers(terminals) {
+// Asleep: a live terminal with our labels that isn't an agent again. A woken one keeps
+// its labels until a bar forgets them (woken() below), so pass agents() to leave it out.
+export function sleepers(terminals, agents = []) {
+  const awake = new Set(agents.map((a) => a.address));
   return terminals
-    .filter((t) => t.state === "live" && UUID.test(t.labels?.[L.session] ?? ""))
+    .filter((t) => t.state === "live" && UUID.test(t.labels?.[L.session] ?? "") && !awake.has(t.address))
     .map((t) => ({
       address: t.address,
       session: t.labels[L.session],
@@ -154,7 +157,16 @@ async function look(address, io) {
   }
 }
 
-async function forget(address, io) {
+// An agent again, still with our labels: woken. Not in its first minutes: nap() labels
+// an agent before it sends /exit.
+export function woken(terminals, agents, now) {
+  const awake = new Set(agents.map((a) => a.address));
+  return terminals
+    .filter((t) => t.labels?.[L.session] && awake.has(t.address) && now - (Number(t.labels[L.at]) || 0) > 2 * 60000)
+    .map((t) => t.address);
+}
+
+export async function forget(address, io) {
   await io.hc(["label", address, ...Object.values(L).map((k) => `${k}=`)]).catch(() => null);
 }
 
@@ -213,8 +225,7 @@ export async function wake(sleeper, io) {
 // One round: forget sleepers that are agents again (woken), then put to sleep the
 // agents finished for `days` (0: any finished one; null: none).
 export async function round(io, { agents, terminals, shownTab = null, days }) {
-  const live = new Set(agents.map((a) => a.address));
-  for (const s of sleepers(terminals)) if (live.has(s.address)) await forget(s.address, io);
+  for (const address of woken(terminals, agents, io.now())) await forget(address, io);
   if (days == null) return [];
   const slept = [];
   for (const address of candidates(agents, terminals, shownTab)) {

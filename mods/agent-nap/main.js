@@ -6,7 +6,7 @@
 import { View, div, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { agents, terminals, spaces, theme, hc, exec, readTextFile, home, shared, setShared, props, run, openOverlay, closeOverlay, notify, checking } from "herdr";
-import { DAYS, SETTINGS, ASK, LEASE, readDays, sleepers, round, wake, ago, size } from "./nap.js";
+import { DAYS, SETTINGS, ASK, LEASE, readDays, sleepers, woken, forget, round, wake, ago, size } from "./nap.js";
 
 const MOD = "agent-nap";
 const MOON = `mods/${MOD}/moon.svg`;
@@ -42,6 +42,7 @@ class Bar {
     this.me = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
     this.seen = shared(ASK)?.n ?? 0;
     this.busy = false;
+    this.forgetting = new Set();
     if (checking()) return;
     // A minute's grace after a start, so agents can report again first.
     this.first = cx.timer.after(60000, (cx) => this.auto(cx));
@@ -89,13 +90,29 @@ class Bar {
     });
   }
 
+  // A woken agent is listed as an agent again at once: its labels go now, not at the next round.
+  tidy(cx) {
+    if (checking()) return;
+    for (const address of woken(terminals(), agents(), Date.now())) {
+      if (this.forgetting.has(address)) continue;
+      this.forgetting.add(address);
+      cx.spawn(async (cx) => {
+        try {
+          await forget(address, tools(cx));
+        } finally {
+          this.forgetting.delete(address);
+        }
+      });
+    }
+  }
+
   // What this bar's menu asked for.
   follow(cx) {
     const ask = shared(ASK);
     if (!ask || !(ask.n > this.seen) || ask.to !== this.me) return;
     this.seen = ask.n;
     if (ask.op === "sleep") return this.work(cx, ask.days);
-    const list = sleepers(terminals()).filter((s) => ask.op === "wake-all" || s.address === ask.address);
+    const list = sleepers(terminals(), agents()).filter((s) => ask.op === "wake-all" || s.address === ask.address);
     this.waking = cx.spawn(async (cx) => {
       for (const s of list) await wake(s, tools(cx));
     });
@@ -103,8 +120,9 @@ class Bar {
 
   render(cx) {
     this.follow(cx);
+    this.tidy(cx);
     const t = theme();
-    const list = sleepers(terminals());
+    const list = sleepers(terminals(), agents());
     const days = readDays(shared(SETTINGS));
     const mb = list.reduce((s, x) => s + x.mb, 0);
     const text = list.length ? `${list.length} asleep · ${size(mb)}` : days ? `naps after ${days}d` : "naps off";
@@ -139,7 +157,7 @@ class Menu {
     const now = Date.now();
     const days = readDays(shared(SETTINGS));
     const names = new Map(spaces().map((s) => [s.id, s.name]));
-    const list = sleepers(terminals());
+    const list = sleepers(terminals(), agents());
     const items = list.slice(0, LIST).map((s) => ({
       label: s.title,
       icon: MOON,
