@@ -11,7 +11,8 @@ import { DAYS, SETTINGS, ASK, LEASE, readDays, sleepers, round, wake, ago, size 
 const MOD = "agent-nap";
 const MOON = `mods/${MOD}/moon.svg`;
 const SUN = `mods/${MOD}/sun.svg`;
-const EVERY = 60 * 60000; // an hour
+const EVERY = 60 * 60000; // a round an hour
+const BEAT = 5 * 60000; // how often the leading bar renews its lease
 const ROW = 31;
 const LIST = 10;
 
@@ -22,7 +23,10 @@ function tools(cx) {
     ps: () => exec("ps", ["-axo", "pid=,ppid=,rss=,command="]).then((r) => r.stdout, () => ""),
     // Its transcript, ~/.claude/projects/<folder>/<session>.jsonl, not empty. find's
     // output decides: an unreadable folder there makes it exit non-zero anyway.
-    saved: (session) => exec("find", [`${home()}/.claude/projects`, "-maxdepth", "2", "-name", `${session}.jsonl`, "-size", "+0"]).then((r) => r.stdout.trim() !== "", () => false),
+    transcript: (session) => exec("find", [`${home()}/.claude/projects`, "-maxdepth", "2", "-name", `${session}.jsonl`, "-size", "+0"])
+      .then((r) => r.stdout.split("\n")[0].trim() || null, () => null),
+    // Its last 256 KB: enough for the newest messages.
+    tail: (path) => exec("tail", ["-c", "262144", path]).then((r) => r.stdout, () => ""),
     sleep: (ms) => cx.sleep(ms),
     now: () => Date.now(),
     home: home(),
@@ -41,19 +45,30 @@ class Bar {
     if (checking()) return;
     // A minute's grace after a start, so agents can report again first.
     this.first = cx.timer.after(60000, (cx) => this.auto(cx));
-    this.timer = cx.timer.every(EVERY, (cx) => this.auto(cx));
+    this.timer = cx.timer.every(BEAT, (cx) => this.auto(cx));
   }
 
-  // One bar runs the checks, however many windows show one.
+  // One bar runs the rounds, however many windows show one. It renews its lease every
+  // beat, so a bar gone without a word (a reload) is replaced within three beats. The
+  // lease keeps when the last round ran, so rounds stay an hour apart through reloads.
   lead(now) {
     const lease = shared(LEASE);
     if (lease && lease.id !== this.me && lease.until > now) return false;
-    setShared(LEASE, { id: this.me, until: now + EVERY + 5 * 60000 });
+    setShared(LEASE, { id: this.me, until: now + 3 * BEAT, last: lease?.last ?? 0 });
     return true;
   }
 
   auto(cx) {
-    if (this.lead(Date.now())) this.work(cx, readDays(shared(SETTINGS)) || null);
+    const now = Date.now();
+    if (!this.lead(now) || now - shared(LEASE).last < EVERY) return;
+    setShared(LEASE, { ...shared(LEASE), last: now });
+    this.work(cx, readDays(shared(SETTINGS)) || null);
+  }
+
+  // Gone (a reload, the block removed): another bar may lead at once.
+  close() {
+    const lease = shared(LEASE);
+    if (lease?.id === this.me) setShared(LEASE, { ...lease, until: 0 });
   }
 
   // days as round() takes it: 0 any finished agent, null only tidy up.
@@ -193,5 +208,9 @@ export default class AgentNap extends View {
 
   render(cx) {
     return this.role.render(cx);
+  }
+
+  close(cx) {
+    this.role.close?.(cx);
   }
 }

@@ -8,10 +8,12 @@ They wake with one Enter, in the same pane, with the whole conversation.
 
 ## What asleep means
 
-Every hour it looks for Claude Code agents finished (idle or done) for longer than
-your setting, 7 days by default. For each one it:
+Every hour it looks for Claude Code agents finished (idle or done) whose conversation
+hasn't moved for longer than your setting, 7 days by default: the time of the last
+message in its transcript counts, not the last look at it or a restart. For each one it:
 
-1. reads the agent's session id from `~/.claude/sessions/<pid>.json`;
+1. reads the agent's session id from `~/.claude/sessions/<pid>.json`, and follows it to
+   the session its conversation went on in, if Claude Code continued it in a new one;
 2. sends `/exit`, so Claude Code ends and its shell stays in the pane, in its tab and space;
 3. types `claude --resume <session>` at the prompt, without Enter.
 

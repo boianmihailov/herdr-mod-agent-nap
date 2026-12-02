@@ -12,7 +12,7 @@ export const DEFAULT_DAYS = 7;
 // Shared state (one value for every copy and window).
 export const SETTINGS = "agent-nap.days"; // whole days; 0 = never on its own
 export const ASK = "agent-nap.ask"; // a menu's request for its bar: { n, to, op, address? }
-export const LEASE = "agent-nap.lease"; // the bar that runs the checks: { id, until }
+export const LEASE = "agent-nap.lease"; // the bar that runs the rounds: { id, until, last }
 export const L = { session: "nap.session", at: "nap.at", title: "nap.title", mb: "nap.mb" };
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -42,13 +42,46 @@ export function candidates(agents, terminals, shownTab = null) {
 }
 
 // The core's look at one terminal (`hc get --json`): it may sleep if Claude Code is
-// still finished, has been for `days`, and runs inside a shell (so the pane stays).
-export function sleepy(t, now, days) {
+// still finished and runs inside a shell (so the pane stays).
+export function sleepy(t) {
   const s = t?.status;
   if (t?.state !== "live" || s?.app !== "claude-code" || (s.state !== "idle" && s.state !== "done")) return false;
-  if (!(typeof t.status_ms === "number" && now - t.status_ms >= days * DAY)) return false;
   const fg = t.foreground?.pid;
   return Number.isInteger(fg) && fg !== t.pid;
+}
+
+// The end of a transcript, newest entry first: a user or assistant message says when the
+// conversation last moved ({ last } in ms); a `continued-in` entry before any says it goes
+// on in another session ({ next }), which ~/.claude/sessions/<pid>.json doesn't follow.
+export function readEnd(tail) {
+  const lines = String(tail ?? "").split("\n");
+  for (let i = lines.length - 1; i >= 0; i--) {
+    let e;
+    try {
+      e = JSON.parse(lines[i]);
+    } catch {
+      continue;
+    }
+    if (e?.type === "continued-in") return UUID.test(e.continuedInSessionId ?? "") ? { last: null, next: e.continuedInSessionId } : { last: null, next: null };
+    if (e?.type !== "user" && e?.type !== "assistant") continue;
+    const at = Date.parse(e.timestamp);
+    if (Number.isFinite(at)) return { last: at, next: null };
+  }
+  return { last: null, next: null };
+}
+
+// The session a conversation is in now, its transcript, and when it last moved.
+async function current(session, io) {
+  const seen = new Set();
+  while (!seen.has(session) && seen.size < 10) {
+    seen.add(session);
+    const transcript = await io.transcript(session);
+    if (!transcript) return null;
+    const end = readEnd(await io.tail(transcript));
+    if (!end.next) return { session, last: end.last };
+    session = end.next;
+  }
+  return null;
 }
 
 // `ps -axo pid=,ppid=,rss=,command=` as a process tree.
@@ -128,12 +161,18 @@ async function forget(address, io) {
 // Puts one agent to sleep. Returns { ok: true, mb } or { ok: false, why }.
 export async function nap(address, io, days) {
   const t = await look(address, io);
-  if (!sleepy(t, io.now(), days)) return { ok: false, why: "not finished long enough" };
+  if (!sleepy(t)) return { ok: false, why: "not finished" };
   const pid = t.foreground.pid;
-  const session = readSession(await io.read(`${io.home}/.claude/sessions/${pid}.json`));
-  if (!session) return { ok: false, why: "no Claude Code session" };
+  const started = readSession(await io.read(`${io.home}/.claude/sessions/${pid}.json`));
+  if (!started) return { ok: false, why: "no Claude Code session" };
   // A Claude Code that was never asked anything has no transcript: --resume can't bring it back.
-  if (!(await io.saved(session))) return { ok: false, why: "nothing saved to resume" };
+  const now = await current(started, io);
+  if (!now) return { ok: false, why: "nothing saved to resume" };
+  const session = now.session;
+  // Finished since its conversation last moved. The status's own clock also moves when
+  // someone looks at a done agent or Claude Code restarts, so it only stands in.
+  const since = now.last ?? t.status_ms;
+  if (!(io.now() - since >= days * DAY)) return { ok: false, why: "not finished long enough" };
   const procs = readPs(await io.ps());
   if (backgroundCommand(procs, pid)) return { ok: false, why: "a background command is running" };
   const mb = Math.round(tree(procs, pid).reduce((s, p) => s + p.kb, 0) / 1024);
@@ -141,7 +180,7 @@ export async function nap(address, io, days) {
   if (labelled?.code !== 0) return { ok: false, why: "couldn't label it" };
   // A last look: it may have started working meanwhile.
   const again = await look(address, io);
-  if (!sleepy(again, io.now(), days) || again.foreground.pid !== pid) {
+  if (!sleepy(again) || again.foreground.pid !== pid || again.status_ms !== t.status_ms) {
     await forget(address, io);
     return { ok: false, why: "it started working" };
   }

@@ -1,5 +1,5 @@
 import { test, expect } from "bun:test";
-import { DAY, L, readDays, readSession, candidates, sleepy, readPs, tree, backgroundCommand, resumeLine, keysFor, cleanTitle, sleepers, nap, wake, round, ago, size } from "../mods/agent-nap/nap.js";
+import { DAY, L, readDays, readSession, candidates, sleepy, readEnd, readPs, tree, backgroundCommand, resumeLine, keysFor, cleanTitle, sleepers, nap, wake, round, ago, size } from "../mods/agent-nap/nap.js";
 
 const NOW = 1_800_000_000_000;
 const SID = "0b1c2d3e-4f50-4617-8293-a4b5c6d7e8f9";
@@ -12,9 +12,14 @@ function core(opts: { exits?: boolean; works?: boolean; saved?: boolean; backgro
   const sessions = new Map<string, string>();
   const calls: string[][] = [];
   const typed: Record<string, string[]> = {};
-  const add = (address: string, pid: number, idleDays: number, state = "done") => {
-    terms.set(address, { address, state: "live", pid, title: "✳ Fix the login form", labels: { "herdr.space": "s1" }, status: { app: "claude-code", state }, status_ms: NOW - idleDays * DAY, foreground: { pid: pid + 1 } });
-    sessions.set(`/home/me/.claude/sessions/${pid + 1}.json`, JSON.stringify({ pid: pid + 1, sessionId: SID, cwd: "/home/me/acme" }));
+  const transcripts = new Map<string, string>();
+  // idleDays: since the conversation last moved; seenDays: since the status last changed
+  // (someone looking at a done agent, or a restart, moves only that).
+  const add = (address: string, pid: number, idleDays: number, state = "done", seenDays = idleDays) => {
+    const sid = SID.slice(0, -3) + String(pid).padStart(3, "0");
+    terms.set(address, { address, state: "live", pid, title: "✳ Fix the login form", labels: { "herdr.space": "s1" }, status: { app: "claude-code", state }, status_ms: NOW - seenDays * DAY, foreground: { pid: pid + 1 } });
+    sessions.set(`/home/me/.claude/sessions/${pid + 1}.json`, JSON.stringify({ pid: pid + 1, sessionId: sid, cwd: "/home/me/acme" }));
+    transcripts.set(sid, conversation(NOW - idleDays * DAY));
   };
   let looks = 0;
   const io = {
@@ -22,7 +27,8 @@ function core(opts: { exits?: boolean; works?: boolean; saved?: boolean; backgro
     now: () => NOW,
     sleep: async () => {},
     read: async (path: string) => sessions.get(path) ?? null,
-    saved: async (session: string) => opts.saved !== false && session === SID,
+    transcript: async (session: string) => (opts.saved !== false && transcripts.has(session) ? `/home/me/.claude/projects/-home-me-acme/${session}.jsonl` : null),
+    tail: async (path: string) => transcripts.get(path.split("/").pop()!.replace(".jsonl", "")) ?? "",
     ps: async () => PS + (opts.background ? "  160   101   1000 /bin/zsh -c source /home/me/.claude/shell-snapshots/snapshot-zsh-1.sh && eval 'npm run dev'\n" : ""),
     hc: async (args: string[]) => {
       calls.push(args);
@@ -50,7 +56,21 @@ function core(opts: { exits?: boolean; works?: boolean; saved?: boolean; backgro
       return { code: 0, stdout: "{}", stderr: "" };
     },
   };
-  return { terms, sessions, calls, typed, add, io };
+  return { terms, sessions, transcripts, calls, typed, add, io };
+}
+
+// A transcript's end: the last message at `at`, then the entries a resume adds, and
+// maybe a note that it goes on in another session.
+function conversation(at: number, next: string | null = null) {
+  const iso = (ms: number) => new Date(ms).toISOString();
+  return [
+    `{"type":"user","timestamp":"${iso(at - 60000)}","message":{"role":"user","content":"fix it"}}`,
+    `{"type":"assistant","timestamp":"${iso(at)}","message":{"role":"assistant","content":"Done."}}`,
+    `{"type":"summary","summary":"Fix the login form"}`,
+    `{"type":"system","timestamp":"${iso(NOW)}","content":"resumed"}`,
+    ...(next ? [`{"type":"continued-in","timestamp":"${iso(at + 1000)}","sessionId":"x","continuedInSessionId":"${next}"}`] : []),
+    "",
+  ].join("\n");
 }
 
 test("settings and session files read safely", () => {
@@ -78,17 +98,28 @@ test("only finished Claude Code agents here, not pinned, not on screen, without 
   expect(candidates(agents, terminals, "shown")).toEqual(["t1", "t2", "t11"]);
 });
 
-test("a terminal may sleep once finished for the days asked, with Claude Code inside a shell", () => {
-  const t = { state: "live", pid: 100, status: { app: "claude-code", state: "done" }, status_ms: NOW - 7 * DAY, foreground: { pid: 101 } };
-  expect(sleepy(t, NOW, 7)).toBe(true);
-  expect(sleepy(t, NOW, 8)).toBe(false);
-  expect(sleepy({ ...t, status: { app: "claude-code", state: "idle" } }, NOW, 0)).toBe(true);
-  expect(sleepy({ ...t, status: { app: "claude-code", state: "working" } }, NOW, 0)).toBe(false);
-  expect(sleepy({ ...t, status: null }, NOW, 0)).toBe(false);
+test("a terminal may sleep while Claude Code is finished, inside a shell", () => {
+  const t = { state: "live", pid: 100, status: { app: "claude-code", state: "done" }, status_ms: NOW, foreground: { pid: 101 } };
+  expect(sleepy(t)).toBe(true);
+  expect(sleepy({ ...t, status: { app: "claude-code", state: "idle" } })).toBe(true);
+  expect(sleepy({ ...t, status: { app: "claude-code", state: "working" } })).toBe(false);
+  expect(sleepy({ ...t, status: null })).toBe(false);
   // Claude Code as the terminal's own program: exiting would close the pane.
-  expect(sleepy({ ...t, foreground: { pid: 100 } }, NOW, 0)).toBe(false);
-  expect(sleepy({ ...t, state: "finished" }, NOW, 0)).toBe(false);
-  expect(sleepy(null, NOW, 0)).toBe(false);
+  expect(sleepy({ ...t, foreground: { pid: 100 } })).toBe(false);
+  expect(sleepy({ ...t, state: "finished" })).toBe(false);
+  expect(sleepy(null)).toBe(false);
+});
+
+test("a transcript's end says when the conversation last moved, or where it went on", () => {
+  expect(readEnd(conversation(NOW - 16 * DAY))).toEqual({ last: NOW - 16 * DAY, next: null });
+  // A tail cut mid-line, and entries that aren't messages, are passed over.
+  expect(readEnd(`ant","content":"x"}}\n{"type":"user","timestamp":"2026-11-16T06:36:34.618Z"}\n{"type":"summary"}`).last).toBe(Date.parse("2026-11-16T06:36:34.618Z"));
+  expect(readEnd("")).toEqual({ last: null, next: null });
+  expect(readEnd('{"type":"user"}\n{"type":"assistant","timestamp":"soon"}')).toEqual({ last: null, next: null });
+  expect(readEnd(conversation(NOW - DAY, SID))).toEqual({ last: null, next: SID });
+  // Messages after the note: this session was taken up again, so it's the current one.
+  expect(readEnd(conversation(NOW - DAY, SID) + conversation(NOW - 2000)).last).toBe(NOW - 2000);
+  expect(readEnd(conversation(NOW - DAY, "not-a-session"))).toEqual({ last: null, next: null });
 });
 
 test("the process tree: memory under Claude Code, and a background command it still runs", () => {
@@ -111,10 +142,11 @@ test("an agent goes to sleep: labelled, /exit, then the resume line waits at the
   const c = core();
   c.add("t1", 100, 9);
   expect(await nap("t1", c.io, 7)).toEqual({ ok: true, mb: Math.round(450000 / 1024) });
-  expect(c.terms.get("t1")!.labels).toEqual({ "herdr.space": "s1", [L.session]: SID, [L.at]: String(NOW), [L.title]: "Fix the login form", [L.mb]: "439" });
+  const sid = SID.slice(0, -3) + "100";
+  expect(c.terms.get("t1")!.labels).toEqual({ "herdr.space": "s1", [L.session]: sid, [L.at]: String(NOW), [L.title]: "Fix the login form", [L.mb]: "439" });
   expect(c.calls.filter((x) => x[0] === "send")).toEqual([["send", "t1", "/exit", "--json"]]);
-  expect(c.typed.t1).toEqual(keysFor(`claude --resume ${SID}`));
-  expect(sleepers([...c.terms.values()])).toEqual([{ address: "t1", session: SID, at: NOW, title: "Fix the login form", mb: 439, space: "s1" }]);
+  expect(c.typed.t1).toEqual(keysFor(`claude --resume ${sid}`));
+  expect(sleepers([...c.terms.values()])).toEqual([{ address: "t1", session: sid, at: NOW, title: "Fix the login form", mb: 439, space: "s1" }]);
 });
 
 test("nothing is typed when there's no session or nothing saved, it starts working, or Claude Code doesn't exit", async () => {
@@ -151,13 +183,55 @@ test("nothing is typed when there's no session or nothing saved, it starts worki
   expect((await nap("t1", fresh.io, 7)).ok).toBe(false);
 });
 
+test("idle time counts from the conversation's last message, not from a look or a restart", async () => {
+  const c = core();
+  // Looked at (or restarted) half a day ago, last worked 16 days ago: due.
+  c.add("t1", 100, 16, "idle", 0.5);
+  expect((await nap("t1", c.io, 7)).ok).toBe(true);
+  // Worked 2 days ago, status unchanged for 9: not due.
+  c.add("t2", 200, 2, "idle", 9);
+  expect(await nap("t2", c.io, 7)).toEqual({ ok: false, why: "not finished long enough" });
+  // No message found in the transcript's end: the status's clock stands in.
+  c.add("t3", 300, 0, "idle", 9);
+  c.transcripts.set(SID.slice(0, -3) + "300", '{"type":"summary"}\n');
+  expect((await nap("t3", c.io, 7)).ok).toBe(true);
+});
+
+test("a conversation that went on in another session is timed and resumed there", async () => {
+  const c = core();
+  const old = SID.slice(0, -3) + "100";
+  const later = SID.slice(0, -3) + "777";
+  // The pid file still names the first session; the conversation went on, 16 days ago.
+  c.add("t1", 100, 30);
+  c.transcripts.set(old, conversation(NOW - 30 * DAY, later));
+  c.transcripts.set(later, conversation(NOW - 16 * DAY));
+  expect((await nap("t1", c.io, 7)).ok).toBe(true);
+  expect(c.terms.get("t1")!.labels[L.session]).toBe(later);
+  expect(c.typed.t1).toEqual(keysFor(`claude --resume ${later}`));
+  // It went on 2 hours ago: not due, whatever the first session says.
+  c.add("t2", 200, 30);
+  const third = SID.slice(0, -3) + "888";
+  c.transcripts.set(SID.slice(0, -3) + "200", conversation(NOW - 30 * DAY, third));
+  c.transcripts.set(third, conversation(NOW - 2 * 3600000));
+  expect(await nap("t2", c.io, 7)).toEqual({ ok: false, why: "not finished long enough" });
+  // Its new session has no transcript yet, or the notes go round in a circle: leave it.
+  c.add("t3", 300, 30);
+  c.transcripts.set(SID.slice(0, -3) + "300", conversation(NOW - 30 * DAY, SID.slice(0, -3) + "999"));
+  expect(await nap("t3", c.io, 7)).toEqual({ ok: false, why: "nothing saved to resume" });
+  c.add("t4", 400, 30);
+  const [a, b] = [SID.slice(0, -3) + "400", SID.slice(0, -3) + "401"];
+  c.transcripts.set(a, conversation(NOW - 30 * DAY, b));
+  c.transcripts.set(b, conversation(NOW - 30 * DAY, a));
+  expect(await nap("t4", c.io, 7)).toEqual({ ok: false, why: "nothing saved to resume" });
+});
+
 test("waking runs the resume line, only when the shell is in front", async () => {
   const c = core();
   c.add("t1", 100, 9);
   await nap("t1", c.io, 7);
   const [s] = sleepers([...c.terms.values()]);
   expect(await wake(s, c.io)).toBe(true);
-  expect(c.calls.slice(-2)).toEqual([["keys", "t1", "ctrl+u"], ["send", "t1", `claude --resume ${SID}`, "--json"]]);
+  expect(c.calls.slice(-2)).toEqual([["keys", "t1", "ctrl+u"], ["send", "t1", `claude --resume ${s.session}`, "--json"]]);
   // Something else runs there now (vim, a new Claude): leave it alone.
   c.terms.get("t1")!.foreground = { pid: 555 };
   const before = c.calls.length;
