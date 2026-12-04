@@ -17,7 +17,7 @@ message in its transcript counts, not the last look at it or a restart. For each
 2. sends `/exit`, so Claude Code ends and its shell stays in the pane, in its tab and space;
 3. types `claude --resume <session>` at the prompt, without Enter.
 
-Coming back to that tab, you press Enter. Or click the moon in the status bar and pick it:
+Coming back to that tab, you press Enter. Or click the moon (in the sidebar or status bar) and pick it:
 Herdr shows it and runs the line. Its labels on the terminal (`nap.session`, `nap.at`,
 `nap.title`, `nap.mb`) keep the list in every Herdr window, and go once it's an agent again.
 
@@ -32,7 +32,7 @@ It leaves alone an agent that:
 
 `hc send` waits rather than type over a draft you left in Claude's input.
 
-The status bar shows how many are asleep and the memory they had. Its menu wakes one or
+The moon shows how many are asleep and the memory they had. Its menu wakes one or
 all, puts agents to sleep now (those past your setting, or every finished one), and sets
 the days: 3, 7, 14, 30 or never. A sleeper you wake (Enter in its tab, or from a list)
 counts as an agent again as soon as Claude Code reports back.
@@ -48,6 +48,10 @@ after its agents; by priority, in an **Asleep** section at the end. Each shows C
 Code's faded icon, its tab name or its last title, how long it has been asleep and a moon.
 A click shows it (Enter there wakes it); the sun on hover wakes it. They stay out of
 `agent.next` and alt+number, and out of the narrow rail.
+
+Like the list in Herdr's 0.1.19 layout, its heading counts the agents (and, grouped by space,
+how many need you), and the layout's Helpers option (Settings › Look) sets whether an agent's
+helpers start folded. A fold you make is kept across restarts.
 
 ![Sleeping agents in the Agents list: an Asleep section by priority, and under their space when grouped](agents-list.png)
 
@@ -69,8 +73,17 @@ cp -R herdr-mod-agent-nap/mods/agent-nap ~/.config/herdr-app/mods/
 herdr-app check ~/.config/herdr-app/mods/agent-nap
 ```
 
-Then give it a place: in your layout (a copy of `main`, see `herdr-app do layout.clone`),
-turn the status bar block into a row with it on the right:
+Then give it a place in your layout (a copy of `main`, see `herdr-app do layout.clone`).
+Herdr's layout since 0.1.19 has no status row: put it in the sidebar, above the footer,
+with the sidebar's look:
+
+```json
+{ "id": "nap", "type": "block", "size": { "px": 32 },
+  "content": { "mod": "agent-nap", "props": { "look": "sidebar" } } },
+```
+
+Folded to the rail, it shows the moon alone. A layout from before 0.1.19 has a status
+row: turn that block into a row with it on the right:
 
 ```json
 { "id": "status", "type": "row", "size": { "px": 28 }, "resizable": false, "children": [

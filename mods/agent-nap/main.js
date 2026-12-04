@@ -5,7 +5,7 @@
 
 import { View, div, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { agents, terminals, spaces, theme, hc, exec, readTextFile, home, shared, setShared, props, run, openOverlay, closeOverlay, notify, checking } from "herdr";
+import { agents, terminals, spaces, theme, hc, exec, readTextFile, home, shared, setShared, props, run, openOverlay, closeOverlay, notify, checking, layout } from "herdr";
 import { DAYS, SETTINGS, ASK, LEASE, readDays, sleepers, woken, forget, round, wake, ago, size } from "./nap.js";
 
 const MOD = "agent-nap";
@@ -31,6 +31,15 @@ function tools(cx) {
     now: () => Date.now(),
     home: home(),
   };
+}
+
+function find(node, id) {
+  if (node?.id === id) return node;
+  for (const child of node?.children ?? []) {
+    const found = find(child, id);
+    if (found) return found;
+  }
+  return null;
 }
 
 function shownTab() {
@@ -126,12 +135,30 @@ class Bar {
     const days = readDays(shared(SETTINGS));
     const mb = list.reduce((s, x) => s + x.mb, 0);
     const text = list.length ? `${list.length} asleep · ${size(mb)}` : days ? `naps after ${days}d` : "naps off";
+    const open = () => openOverlay({ mod: MOD, kind: "popup", width: 320, height: menuHeight(list.length), props: { role: "menu", bar: this.me } });
+    if (props()?.look === "sidebar") return this.inSidebar(t, list.length > 0, text, open);
     return h_flex().id("nap").size_full().pl(10).pr(14).gap(6).items_center().justify_end()
       .bg(t.chrome).border_t(1).border_color(t.border).text_size(11.8).text_color(list.length ? t.muted : t.dim)
       .cursor_pointer().hover((s) => s.text_color(t.foreground))
-      .on_click(() => openOverlay({ mod: MOD, kind: "popup", width: 320, height: menuHeight(list.length), props: { role: "menu", bar: this.me } }))
+      .on_click(open)
       .child(svg(MOON).size(13).flex_none())
       .child(div().min_w(0).truncate().child(text));
+  }
+
+  // In a sidebar, as props { "look": "sidebar" } asks (Herdr's 0.1.19 layout has no status
+  // row): a row like the machines button under it; on the rail, the moon alone.
+  inSidebar(t, sleeping, text, open) {
+    const rail = (find(layout(), "sidebar")?.size?.px ?? Infinity) < 160;
+    // A hairline over it, like the footer's: a long list ends here instead of running into it.
+    return h_flex().id("nap").size_full().px(8).items_center().bg(t.chrome).border_t(1).border_color(t.border)
+      .when(rail, (el) => el.px(0).justify_center())
+      .child(h_flex().id("nap-row").h(28).min_w(0).px(8).gap(9).items_center().rounded(7)
+        .text_size(12.5).text_color(sleeping ? t.muted : t.dim).cursor_pointer()
+        .hover((s) => s.bg(t.hover).text_color(t.foreground))
+        .on_click(open)
+        .when(rail, (el) => el.px(6).tooltip(text))
+        .child(svg(MOON).size(15).flex_none())
+        .when(!rail, (el) => el.child(div().min_w(0).truncate().child(text))));
   }
 }
 

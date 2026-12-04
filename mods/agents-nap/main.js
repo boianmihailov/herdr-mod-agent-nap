@@ -2,10 +2,14 @@
 // agents-nap: Herdr 0.1.18's Agents list, plus the agents agent-nap put to sleep: under their
 // space when grouped, in an Asleep section last by priority. Never in the agent order
 // (agent.next, alt+number): they aren't agents until woken. Not in the narrow rail.
+// From Herdr 0.1.19's own list: the count in the heading, and the layout's Helpers option.
 
 import { View, div, image, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { agents, terminals, panes, focused, spaces, run, hc, theme, shared, setShared, setAgentOrder, openOverlay, closeOverlay, props, window, layout } from "herdr";
+// layoutOptions() came in Herdr 0.1.19: read through the namespace, an older Herdr has none
+// (a named import of it would stop the mod from loading there).
+import * as herdr from "herdr";
 import { asleep, resumeLine, place } from "./asleep.js";
 
 const MOD = "agents-nap";
@@ -95,6 +99,9 @@ export default class Agents extends View {
   init(_props, cx) {
     if (props()?.sortMenu) return;
     this.folded = new Set();
+    // Agent address -> its helpers folded (true) or shown (false), as the person last chose.
+    try { this.helperChoices = JSON.parse(localStorage.getItem("helpers.folded") ?? "{}"); } catch { this.helperChoices = {}; }
+    if (!this.helperChoices || typeof this.helperChoices !== "object" || Array.isArray(this.helperChoices)) this.helperChoices = {};
     // Each agent's last state and when it changed (ms), kept across restarts.
     try { this.changed = JSON.parse(localStorage.getItem("changed") ?? "{}"); } catch { this.changed = {}; }
     if (!this.changed || typeof this.changed !== "object" || Array.isArray(this.changed)) this.changed = {};
@@ -120,6 +127,23 @@ export default class Agents extends View {
     const listed = new Set(list.map((a) => a.address));
     for (const [k, c] of Object.entries(this.changed)) if (!listed.has(k) && now - c.at > 30 * 86400000) delete this.changed[k];
     localStorage.setItem("changed", JSON.stringify(this.changed));
+  }
+
+  // An agent's helpers start as the layout's Helpers option says (Settings › Look, Herdr 0.1.19),
+  // shown without one; a fold the person makes is kept across restarts. One that needs you shows.
+  helpersFolded(a, subs) {
+    if (subs.some((s) => kidStatus(s.t, this.listed) === "blocked")) return false;
+    return this.helperChoices[a.address] ?? (herdr.layoutOptions?.()?.helpers === "folded");
+  }
+
+  toggleHelpers(a, subs, all) {
+    if (subs.some((s) => kidStatus(s.t, this.listed) === "blocked")) return;
+    const choices = { ...this.helperChoices, [a.address]: !this.helpersFolded(a, subs) };
+    // A choice goes with its agent.
+    const live = new Set(all.filter((t) => t.state === "live").map((t) => t.address));
+    for (const k of Object.keys(choices)) if (!live.has(k)) delete choices[k];
+    this.helperChoices = choices;
+    localStorage.setItem("helpers.folded", JSON.stringify(choices));
   }
 
   // Keep offline pins until their terminal returns, and keep each pending until
@@ -283,7 +307,7 @@ export default class Agents extends View {
     const withKids = (a, i) => {
       const subs = collapsed || a.asleep ? [] : this.tree(all, a.address);
       const r = row(a, i, subs);
-      if (this.folded.has(a.address)) return [r];
+      if (this.helpersFolded(a, subs)) return [r];
       return [r, ...subs.map((s) => this.subRow(t, s, shown, byPriority))];
     };
 
@@ -291,7 +315,7 @@ export default class Agents extends View {
     const fold = (a, subs) => {
       const sts = subs.map((s) => kidStatus(s.t, this.listed));
       const top = sts.reduce((m, s) => ((RANK[s] ?? 0) > (RANK[m] ?? 0) ? s : m), null);
-      const open = !this.folded.has(a.address);
+      const open = !this.helpersFolded(a, subs);
       return div()
         .id(`fold-${a.address}`)
         .h(18)
@@ -306,7 +330,7 @@ export default class Agents extends View {
         .hover((s) => s.bg(t.hover).text_color(t.foreground))
         .on_click((_e, cx) => {
           cx.stop_propagation();
-          open ? this.folded.add(a.address) : this.folded.delete(a.address);
+          this.toggleHelpers(a, subs, all);
           cx.notify();
         })
         .child(svg(`mods/workspace-chrome/chevron-${open ? "down" : "right"}.svg`).size(11).flex_none())
@@ -452,7 +476,7 @@ export default class Agents extends View {
         .when(Boolean(pic), el => el.child(div().id(`agent-fold-${a.address}`)
           .when(subs.length > 0, el => el.on_click((_e, cx) => {
             cx.stop_propagation();
-            this.folded.has(a.address) ? this.folded.delete(a.address) : this.folded.add(a.address);
+            this.toggleHelpers(a, subs, all);
             cx.notify();
           })).child(pic)))
         .child(h_flex().flex_1().min_w(0).gap(5).items_center()
@@ -502,6 +526,7 @@ export default class Agents extends View {
           .when(!byPriority && top && top !== "idle", (el) => el.child(this.status(t, { status: top }, true)))
           .child(svg("mods/workspace-chrome/chevron-right.svg").size(11).flex_none().text_color(t.dim)));
     };
+    const needs = byPriority ? 0 : [...this.listed.values()].filter((s) => s === "blocked").length;
     const rows = collapsed
       ? list.flatMap(withKids)
       : groups.flatMap((g) => [header(g), ...(this.folded.has(g.id) ? [] : g.members.flatMap(withKids))]);
@@ -523,7 +548,11 @@ export default class Agents extends View {
             .flex_none()
             .items_center()
             .justify_between()
-            .child(div().text_size(11.5).font_medium().text_color(t.dim).child("Agents"))
+            // Herdr's 0.1.19 layout has no status row: the heading counts the agents and, grouped
+            // by space (no "Needs you" section), how many need you.
+            .child(h_flex().gap(6).items_center().text_size(11.5).font_medium().text_color(t.dim).child("Agents")
+              .when(this.listed.size > 0, (el) => el.child(div().opacity(0.8).child(String(this.listed.size))))
+              .when(needs > 0, (el) => el.child(div().text_color(t.blocked).child(`${needs} ${needs === 1 ? "needs" : "need"} you`))))
             .child(
               div()
                 .id("ag-sort")
